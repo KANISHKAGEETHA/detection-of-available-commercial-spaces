@@ -29,7 +29,7 @@ footer{border-top:1px solid var(--line);margin-top:2rem;padding-top:1rem;color:v
 <main>
 <section class="hero"><div class="eyebrow">Smart city • Academic team project</div><h1>Discover rental signs<br>from video.</h1><p>Find potential commercial spaces by analysing video frames, recognising rental-related text and associating it with an optional recording location.</p><div class="pills"><span class="pill">Real OCR</span><span class="pill">Mobile video</span><span class="pill">Optional GPS</span><span class="pill">Private processing</span></div></section>
 <div class="grid">
-<section class="card"><h2>1. Choose a video</h2><p class="muted">Use a short recording of a sign or try a fictional sample. The browser scans up to twelve frames and tries enhanced sign crops when needed.</p>
+<section class="card"><h2>1. Choose a video</h2><p class="muted">Use a short recording of a sign or try a fictional sample. The browser scans up to twelve frames and tries enhanced sign crops when needed. For a difficult sign, pause at the clearest frame and choose Analyse current frame.</p>
 <label for="upload">Upload video</label><input type="file" id="upload" accept="video/*">
 <label for="record">Record on your phone</label><input type="file" id="record" accept="video/*" capture="environment">
 <div class="controls"><button id="sample" class="secondary">Try sample video</button><button id="clear" class="secondary">Clear</button></div>
@@ -39,7 +39,7 @@ footer{border-top:1px solid var(--line);margin-top:2rem;padding-top:1rem;color:v
 <section class="card"><h2>2. Add a location</h2><p class="muted">Coordinates are optional and describe the recorded location, not a GPS track.</p>
 <label for="location">Location label</label><input id="location" maxlength="200" placeholder="e.g. Erode, Tamil Nadu">
 <div class="coor"><div><label for="lat">Latitude</label><input id="lat" type="number" step="any" min="-90" max="90"></div><div><label for="lon">Longitude</label><input id="lon" type="number" step="any" min="-180" max="180"></div></div>
-<div class="controls"><button id="gps" class="secondary">Use current GPS</button><button id="analyse" disabled>Analyse video</button></div>
+<div class="controls"><button id="gps" class="secondary">Use current GPS</button><button id="analyse" disabled>Analyse video</button><button id="analyseFrame" class="secondary" disabled>Analyse current frame</button></div>
 <p id="gpsInfo" class="muted">Only use the recording’s real location.</p>
 <progress id="progress" max="100" value="0" hidden></progress><p id="status" class="status" role="status" aria-live="polite">Ready when you are.</p>
 </section>
@@ -54,7 +54,7 @@ const video=el("video");let objectURL=null,loaded=false,busy=false,isSample=fals
 const controls=["upload","record","sample","clear","gps","location","lat","lon"];
 function status(msg,error=false){el("status").textContent=msg;el("status").classList.toggle("error",error);}
 function resetResults(){el("results").hidden=true;el("hits").replaceChildren();el("map").replaceChildren();el("progress").hidden=true;}
-function refresh(){el("analyse").disabled=busy||!loaded;controls.forEach(id=>el(id).disabled=busy);}
+function refresh(){el("analyse").disabled=el("analyseFrame").disabled=busy||!loaded;controls.forEach(id=>el(id).disabled=busy);}
 function clearVideo(){video.pause();video.removeAttribute("src");video.load();video.hidden=true;if(objectURL){URL.revokeObjectURL(objectURL);objectURL=null;}loaded=false;isSample=false;refresh();}
 function loadSource(url,sample=false){
   loaded=false;isSample=sample;resetResults();video.src=url;video.hidden=false;video.load();refresh();status("Loading video…");
@@ -148,19 +148,19 @@ function enhancedLine(crop,rotation,threshold){
  for(let i=0;i<gray.length;i++){let j=i*4,v=blurred[i]-gray[i]>threshold?0:255;id.data[j]=id.data[j+1]=id.data[j+2]=v;id.data[j+3]=255;}
  ctx.putImageData(id,0,0);const bordered=canvas(w+60,height+60),b=bordered.getContext("2d");b.fillStyle="white";b.fillRect(0,0,bordered.width,bordered.height);b.drawImage(work,30,30);return bordered;
 }
-el("analyse").onclick=async()=>{
+async function analyseVideo(onlyCurrent=false){
   if(busy||!loaded)return;
   const lat=el("lat").value.trim(),lon=el("lon").value.trim(),label=el("location").value.trim();
   if((lat||lon)&&(!lat||!lon||!Number.isFinite(Number(lat))||!Number.isFinite(Number(lon))||Math.abs(Number(lat))>90||Math.abs(Number(lon))>180)){status("Enter valid latitude and longitude, or leave both blank.",true);return}
   if(!window.Tesseract){status("OCR engine could not load. Check internet access and reload.",true);return}
-  busy=true;refresh();resetResults();el("progress").hidden=false;el("progress").value=0;video.pause();
-  let worker;const results=[],candidates=[];const count=Math.min(12,Math.max(1,Math.ceil(video.duration/.75)));const step=Math.max(.75,video.duration/count);
+  const selectedTime=video.currentTime;busy=true;refresh();resetResults();el("progress").hidden=false;el("progress").value=0;video.pause();
+  let worker;const results=[],candidates=[];const count=onlyCurrent?1:Math.min(12,Math.max(1,Math.ceil(video.duration/.75)));const step=Math.max(.75,video.duration/count);
   try{
     status("Loading English OCR engine. The first run may take a minute…");
     worker=await Tesseract.createWorker("eng",1,{logger:m=>{if(m.status==="recognizing text"&&results.length<count)status("Reading frame "+(results.length+1)+" of "+count+"…");}});
     await worker.setParameters({tessedit_pageseg_mode:Tesseract.PSM.AUTO});
     for(let i=0;i<count;i++){
-      const t=Math.min(Math.max(0,video.duration-.06),Math.max(.08,i*step));
+      const t=Math.min(Math.max(0,video.duration-.06),onlyCurrent?selectedTime:Math.max(.08,i*step));
       const c=await captureAt(t),candidate=signCrop(c);
       if(candidate)candidates.push({t,frame:c,...candidate});
       const {data}=await worker.recognize(c);
@@ -194,7 +194,9 @@ el("analyse").onclick=async()=>{
     el("results").hidden=false;status("Analysis complete.");el("results").scrollIntoView({behavior:"smooth",block:"start"});
   }catch(e){status("Could not analyse the video. "+(e.message||"Please try again."),true);}
   finally{if(worker)try{await worker.terminate()}catch{}busy=false;refresh();}
-};
+}
+el("analyse").onclick=()=>analyseVideo(false);
+el("analyseFrame").onclick=()=>analyseVideo(true);
 refresh();
 </script>
 </body>

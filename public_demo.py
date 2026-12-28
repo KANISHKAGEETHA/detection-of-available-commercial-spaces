@@ -175,9 +175,10 @@ def extract_video(path):
         step=max(.75,duration/count)
         indices=sorted(set(min(int(frames)-1,round(i*step*fps)) for i in range(count)))
         snippets=[]
-        analysed=0
+        analysed=set()
         matches=[]
         candidates=[]
+        sampled=[]
         deadline=time.monotonic()+70
         def save_text(snippet,index,enhanced=False):
             if not snippet:
@@ -188,11 +189,20 @@ def extract_video(path):
             if keyword and (not any(m["seconds"]==index/fps for m in matches) or not uncertain and any(m["seconds"]==index/fps and m["uncertain"] for m in matches)):
                 matches[:]=[m for m in matches if m["seconds"]!=index/fps]
                 matches.append(dict(seconds=index/fps,keyword=keyword,text=snippet,uncertain=uncertain))
+        current=0
         for index in indices:
-            if time.monotonic()>=deadline:
+            if time.monotonic()>=deadline-30:
                 break
-            capture.set(cv2.CAP_PROP_POS_FRAMES,index)
-            ok,frame=capture.read()
+            if duration<12 and fps<=60:
+                while current<index:
+                    if not capture.grab():
+                        break
+                    current+=1
+                ok,frame=capture.read()
+                current+=1
+            else:
+                capture.set(cv2.CAP_PROP_POS_FRAMES,index)
+                ok,frame=capture.read()
             if not ok:
                 continue
             h,w=frame.shape[:2]
@@ -202,13 +212,23 @@ def extract_video(path):
             crop,area,wide=paper_region(frame)
             if crop is not None:
                 candidates.append((area,index,crop,wide))
-            gray=cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY)
+            sampled.append((index,frame,area))
+        # Reserve time for restoration on difficult signs. Start with the two
+        # largest candidate frames instead of spending the whole budget on full frames.
+        ranked=sorted(sampled,key=lambda item:item[2],reverse=True)
+        def read_raw(item):
+            index,frame,_=item
             try:
-                snippet=pytesseract.image_to_string(gray,config="--psm 3",timeout=6).strip()[:4000]
+                snippet=pytesseract.image_to_string(cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY),config="--psm 3",timeout=5).strip()[:4000]
                 save_text(snippet,index)
             except RuntimeError:
                 pass
-            analysed+=1
+            analysed.add(index)
+        initial=ranked[:2] if candidates else ranked[:4]
+        for item in initial:
+            if time.monotonic()>=deadline-30:
+                break
+            read_raw(item)
         # Try the largest sign regions at all four orientations, with local
         # background removal for faint handwriting and a single-line OCR pass.
         # Keep this bounded for the public free-hosting instance.
@@ -226,13 +246,18 @@ def extract_video(path):
                         try:
                             snippet=pytesseract.image_to_string(enhance_line(wide if rotation in (90,270) else crop,rotation,threshold),config="--psm 7 -c tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\\ ",timeout=5).strip()[:4000]
                             save_text(snippet,index,True)
+                            analysed.add(index)
                             if any(not x["uncertain"] for x in matches) or len(matches)>=2:
                                 break
                         except RuntimeError:
                             pass
+        for item in ranked:
+            if time.monotonic()>=deadline or item[0] in analysed:
+                continue
+            read_raw(item)
         if not analysed:
             raise ValueError("No frames could be analysed. Try a shorter MP4.")
-        return "\n\n--- sampled frame ---\n\n".join(snippets), analysed, matches
+        return "\n\n--- sampled frame ---\n\n".join(snippets), len(analysed), matches
     finally:
         capture.release()
 

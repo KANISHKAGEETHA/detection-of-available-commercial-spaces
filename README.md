@@ -10,7 +10,7 @@ These mobile-friendly web adaptations help users identify potential commercial r
 
 **[Try the live Python/OpenCV version on Render](https://commercial-space-finder.onrender.com/)** (free hosting may take a minute to wake up).
 
-The GitHub Pages edition (`index.html`) runs real OCR in the browser using Tesseract.js. Try the fictional sample video or upload a short recording. No video is submitted to a backend. The Python/OpenCV implementation (`public_demo.py`) provides a separate server-side demo for local or Render hosting.
+The GitHub Pages edition (`index.html`) runs real OCR in the browser using Tesseract.js. Try the fictional sample video or upload a short recording. If automatic sampling misses a difficult sign, pause the video at the clearest frame and select **Analyse current frame**. No video is submitted to a backend. The Python/OpenCV implementation (`public_demo.py`) provides a separate server-side demo for local or Render hosting.
 
 ## Features
 
