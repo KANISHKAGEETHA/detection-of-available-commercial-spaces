@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Commercial Space Finder | Kanishka P G</title>
+<meta name="description" content="A smart-city project for discovering potential commercial rental signs in video using OCR and GPS.">
+<style>
+:root{color-scheme:light;--ink:#172d3c;--muted:#526778;--teal:#087f75;--bg:#f1f6f5;--line:#d1dfdc;--white:#fff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif}
+header{background:#0e3440;color:white;padding:0.75rem clamp(1rem,5vw,4rem);display:flex;justify-content:space-between;align-items:center;gap:1rem}
+header a{color:#c2f3d9;text-decoration:none;font-size:.9rem}main{max-width:1050px;margin:auto;padding:2rem 1rem 4rem}
+.hero{padding:1.2rem 0 2rem}.eyebrow{font-size:.78rem;letter-spacing:.14em;font-weight:800;color:var(--teal);text-transform:uppercase}
+h1{font-size:clamp(2.2rem,6vw,3.6rem);line-height:1.08;letter-spacing:-.04em;margin:.4rem 0}.hero p{max-width:750px;color:var(--muted)}
+.pills{display:flex;flex-wrap:wrap;gap:.55rem;margin-top:1.1rem}.pill{border:1px solid var(--line);border-radius:99px;padding:.35rem .75rem;background:white;font-size:.82rem;font-weight:650}
+.grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);gap:1rem}.card{background:var(--white);border:1px solid var(--line);border-radius:16px;padding:clamp(1rem,3vw,1.75rem);box-shadow:0 6px 30px #123d3710;min-width:0}
+h2{margin:0 0 .4rem;font-size:1.3rem}.muted,small{color:var(--muted)}label{display:block;font-weight:650;margin:.9rem 0 .35rem}input{width:100%;min-width:0;border:1px solid var(--line);padding:.7rem;border-radius:8px;font:inherit;color:var(--ink);background:white}input[type=file]{font-size:.85rem}
+button,a.link{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border:0;border-radius:8px;padding:.65rem .95rem;font:inherit;font-weight:700;cursor:pointer}
+button{background:var(--teal);color:white}button.secondary{background:#e6f3f0;color:#126256}button:disabled{opacity:.6;cursor:wait}button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid #e9a73e;outline-offset:2px}
+.controls{display:flex;gap:.6rem;flex-wrap:wrap;margin-top:1rem}.coor{display:grid;grid-template-columns:1fr 1fr;gap:.6rem}.preview{display:block;width:100%;background:#193b45;border-radius:10px;max-height:300px;margin:.75rem 0 0}
+[hidden]{display:none!important}.status{padding:.8rem;background:#eaf3f1;border-radius:8px;margin:1rem 0 0;overflow-wrap:anywhere}.error{color:#a72020;background:#fff1f0}.results{margin-top:1rem}.result{border-top:1px solid var(--line);padding:1rem 0}.result img{width:min(100%,380px);border-radius:8px;display:block;margin:.5rem 0;border:1px solid var(--line)}
+pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}.tag{display:inline-block;border-radius:99px;background:#dff4e9;color:#185d3c;padding:.2rem .6rem;font-size:.78rem;font-weight:750}
+footer{border-top:1px solid var(--line);margin-top:2rem;padding-top:1rem;color:var(--muted);font-size:.88rem}a{color:#087369}progress{width:100%;accent-color:var(--teal)}
+@media(max-width:750px){.grid{grid-template-columns:1fr}main{padding-top:1rem}}
+</style>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js" defer></script>
+</head>
+<body>
+<header><strong>COMMERCIAL SPACE FINDER</strong><a href="https://github.com/KANISHKAGEETHA/detection-of-available-commercial-spaces">View source on GitHub ↗</a></header>
+<main>
+<section class="hero"><div class="eyebrow">Smart city • Academic team project</div><h1>Discover rental signs<br>from video.</h1><p>Find potential commercial spaces by analysing video frames, recognising rental-related text and associating it with an optional recording location.</p><div class="pills"><span class="pill">Real OCR</span><span class="pill">Mobile video</span><span class="pill">Optional GPS</span><span class="pill">Private processing</span></div></section>
+<div class="grid">
+<section class="card"><h2>1. Choose a video</h2><p class="muted">Use a short recording of a sign or try a fictional sample. The browser scans up to six frames.</p>
+<label for="upload">Upload video</label><input type="file" id="upload" accept="video/*">
+<label for="record">Record on your phone</label><input type="file" id="record" accept="video/*" capture="environment">
+<div class="controls"><button id="sample" class="secondary">Try sample video</button><button id="clear" class="secondary">Clear</button></div>
+<video id="video" class="preview" controls muted playsinline preload="metadata" hidden></video>
+<p id="fileInfo" class="muted">Choose a video of 30 seconds or less (up to 30 MB).</p>
+</section>
+<section class="card"><h2>2. Add a location</h2><p class="muted">Coordinates are optional and describe the recorded location, not a GPS track.</p>
+<label for="location">Location label</label><input id="location" maxlength="200" placeholder="e.g. Erode, Tamil Nadu">
+<div class="coor"><div><label for="lat">Latitude</label><input id="lat" type="number" step="any" min="-90" max="90"></div><div><label for="lon">Longitude</label><input id="lon" type="number" step="any" min="-180" max="180"></div></div>
+<div class="controls"><button id="gps" class="secondary">Use current GPS</button><button id="analyse" disabled>Analyse video</button></div>
+<p id="gpsInfo" class="muted">Only use the recording’s real location.</p>
+<progress id="progress" max="100" value="0" hidden></progress><p id="status" class="status" role="status" aria-live="polite">Ready when you are.</p>
+</section>
+</div>
+<section id="results" class="card results" hidden><h2>3. Detection results</h2><p id="summary"></p><p id="map"></p><div id="hits"></div><details><summary>All recognised text</summary><pre id="allText"></pre></details><p class="muted">OCR can be inaccurate. Matches are potential leads and do not verify real-world availability.</p></section>
+<footer><strong>Project:</strong> Towards a Smart City Solution: Utilizing Mobile Video for Real-Time Detection of Available Commercial Spaces. Academic team project, Kanishka P G (co-author).<br><br>This GitHub Pages edition uses Tesseract.js and browser canvas for OCR. It downloads OCR engine files from its CDN but does not upload your video or location to a server. An optional map link opens OpenStreetMap. The Python/OpenCV version is in the repository.</footer>
+</main>
+<script>
+"use strict";
+const el=id=>document.getElementById(id);
+const video=el("video");let objectURL=null,loaded=false,busy=false,isSample=false;
+const controls=["upload","record","sample","clear","gps","location","lat","lon"];
+function status(msg,error=false){el("status").textContent=msg;el("status").classList.toggle("error",error);}
+function resetResults(){el("results").hidden=true;el("hits").replaceChildren();el("map").replaceChildren();el("progress").hidden=true;}
+function refresh(){el("analyse").disabled=busy||!loaded;controls.forEach(id=>el(id).disabled=busy);}
+function clearVideo(){video.pause();video.removeAttribute("src");video.load();video.hidden=true;if(objectURL){URL.revokeObjectURL(objectURL);objectURL=null;}loaded=false;isSample=false;refresh();}
+function loadSource(url,sample=false){
+  loaded=false;isSample=sample;resetResults();video.src=url;video.hidden=false;video.load();refresh();status("Loading video…");
+}
+video.addEventListener("loadedmetadata",()=>{if(!video.src)return;if(!Number.isFinite(video.duration)||video.duration<=0||video.duration>30.1){status("Choose a video of 30 seconds or less.",true);clearVideo();return}
+  loaded=true;el("fileInfo").textContent=(isSample?"Fictional sample · ":"Selected video · ")+video.duration.toFixed(1)+" seconds";refresh();status("Video ready. Select Analyse video.");});
+video.addEventListener("error",()=>{loaded=false;refresh();status("This video format could not be opened. Try an MP4 using H.264.",true);});
+function fileChosen(input,other){const file=input.files[0];if(!file)return;if(file.size>30*1024*1024){input.value="";status("Choose a video below 30 MB.",true);return}clearVideo();other.value="";objectURL=URL.createObjectURL(file);loadSource(objectURL);}
+el("upload").onchange=()=>fileChosen(el("upload"),el("record"));
+el("record").onchange=()=>fileChosen(el("record"),el("upload"));
+el("sample").onclick=()=>{clearVideo();el("upload").value="";el("record").value="";el("location").value="Synthetic sample (not a real property)";el("lat").value=el("lon").value="";loadSource("./sample-rental-sign.mp4",true);};
+el("clear").onclick=()=>{clearVideo();el("upload").value=el("record").value=el("location").value=el("lat").value=el("lon").value="";resetResults();el("fileInfo").textContent="Choose a video of 30 seconds or less (up to 30 MB).";status("Ready when you are.");};
+el("gps").onclick=()=>{if(!navigator.geolocation)return el("gpsInfo").textContent="GPS is not available in this browser.";el("gpsInfo").textContent="Requesting GPS permission…";navigator.geolocation.getCurrentPosition(p=>{el("lat").value=p.coords.latitude;el("lon").value=p.coords.longitude;el("gpsInfo").textContent="GPS added. You may edit or clear it.";},()=>{el("gpsInfo").textContent="GPS unavailable or denied. Enter coordinates manually or leave blank.";},{timeout:10000});};
+function eventOnce(target,event,timeout=12000){return new Promise((resolve,reject)=>{let timer;const clean=()=>{clearTimeout(timer);target.removeEventListener(event,ok);target.removeEventListener("error",fail);};const ok=()=>{clean();resolve();};const fail=()=>{clean();reject(new Error("The video could not be decoded."));};target.addEventListener(event,ok,{once:true});target.addEventListener("error",fail,{once:true});timer=setTimeout(()=>{clean();reject(new Error("Video decoding timed out."));},timeout);});}
+async function captureAt(t){if(video.readyState<2)await eventOnce(video,"loadeddata");if(Math.abs(video.currentTime-t)>.015){const seek=eventOnce(video,"seeked");video.currentTime=t;await seek;}const c=document.createElement("canvas");const scale=Math.min(1,1280/Math.max(video.videoWidth,video.videoHeight));c.width=Math.round(video.videoWidth*scale);c.height=Math.round(video.videoHeight*scale);c.getContext("2d").drawImage(video,0,0,c.width,c.height);return c;}
+const rental=/\b(?:for\s+(?:rent|lease)|to\s+let|available\s+for\s+(?:rent|lease))\b/i;
+el("analyse").onclick=async()=>{
+  if(busy||!loaded)return;
+  const lat=el("lat").value.trim(),lon=el("lon").value.trim(),label=el("location").value.trim();
+  if((lat||lon)&&(!lat||!lon||!Number.isFinite(Number(lat))||!Number.isFinite(Number(lon))||Math.abs(Number(lat))>90||Math.abs(Number(lon))>180)){status("Enter valid latitude and longitude, or leave both blank.",true);return}
+  if(!window.Tesseract){status("OCR engine could not load. Check internet access and reload.",true);return}
+  busy=true;refresh();resetResults();el("progress").hidden=false;el("progress").value=0;video.pause();
+  let worker;const results=[];const count=Math.min(6,Math.max(1,Math.ceil(video.duration/3)));
+  try{
+    status("Loading English OCR engine. The first run may take a minute…");
+    worker=await Tesseract.createWorker("eng",1,{logger:m=>{if(m.status==="recognizing text")status("Reading frame "+(results.length+1)+" of "+count+"…");}});
+    for(let i=0;i<count;i++){
+      const t=Math.min(Math.max(0,video.duration-.1),video.duration*i/count+.08);
+      const c=await captureAt(t);const {data}=await worker.recognize(c);
+      const text=data.text.trim();results.push({t,text,match:text.match(rental),image:c.toDataURL("image/jpeg",.8)});
+      el("progress").value=Math.round(100*(i+1)/count);
+    }
+    const hits=results.filter(x=>x.match);el("summary").textContent=hits.length+" of "+count+" sampled frames contain potential rental keywords"+(label?" · "+label:"")+".";
+    if(lat&&lon){const a=document.createElement("a");a.href="https://www.openstreetmap.org/?mlat="+encodeURIComponent(lat)+"&mlon="+encodeURIComponent(lon)+"#map=17/"+encodeURIComponent(lat)+"/"+encodeURIComponent(lon);a.target="_blank";a.rel="noopener noreferrer";a.textContent="View recording location on OpenStreetMap ↗";el("map").append(a);}
+    for(const item of hits){const row=document.createElement("div");row.className="result";const tag=document.createElement("span");tag.className="tag";tag.textContent=item.t.toFixed(1)+"s · "+item.match[0];const img=document.createElement("img");img.src=item.image;img.alt="Sampled video frame with possible rental sign";const p=document.createElement("pre");p.textContent=item.text;row.append(tag,img,p);el("hits").append(row);}
+    if(!hits.length)el("hits").textContent="No rental keywords found. Try a closer, clearer recording.";
+    el("allText").textContent=results.map(x=>x.t.toFixed(1)+"s\n"+(x.text||"(no readable text)")).join("\n\n");
+    el("results").hidden=false;status("Analysis complete.");el("results").scrollIntoView({behavior:"smooth",block:"start"});
+  }catch(e){status("Could not analyse the video. "+(e.message||"Please try again."),true);}
+  finally{if(worker)try{await worker.terminate()}catch{}busy=false;refresh();}
+};
+refresh();
+</script>
+</body>
+</html>
