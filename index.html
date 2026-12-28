@@ -29,7 +29,7 @@ footer{border-top:1px solid var(--line);margin-top:2rem;padding-top:1rem;color:v
 <main>
 <section class="hero"><div class="eyebrow">Smart city • Academic team project</div><h1>Discover rental signs<br>from video.</h1><p>Find potential commercial spaces by analysing video frames, recognising rental-related text and associating it with an optional recording location.</p><div class="pills"><span class="pill">Real OCR</span><span class="pill">Mobile video</span><span class="pill">Optional GPS</span><span class="pill">Private processing</span></div></section>
 <div class="grid">
-<section class="card"><h2>1. Choose a video</h2><p class="muted">Use a short recording of a sign or try a fictional sample. The browser scans up to six frames.</p>
+<section class="card"><h2>1. Choose a video</h2><p class="muted">Use a short recording of a sign or try a fictional sample. The browser scans up to twelve frames and tries enhanced sign crops when needed.</p>
 <label for="upload">Upload video</label><input type="file" id="upload" accept="video/*">
 <label for="record">Record on your phone</label><input type="file" id="record" accept="video/*" capture="environment">
 <div class="controls"><button id="sample" class="secondary">Try sample video</button><button id="clear" class="secondary">Clear</button></div>
@@ -71,26 +71,118 @@ el("gps").onclick=()=>{if(!navigator.geolocation)return el("gpsInfo").textConten
 function eventOnce(target,event,timeout=12000){return new Promise((resolve,reject)=>{let timer;const clean=()=>{clearTimeout(timer);target.removeEventListener(event,ok);target.removeEventListener("error",fail);};const ok=()=>{clean();resolve();};const fail=()=>{clean();reject(new Error("The video could not be decoded."));};target.addEventListener(event,ok,{once:true});target.addEventListener("error",fail,{once:true});timer=setTimeout(()=>{clean();reject(new Error("Video decoding timed out."));},timeout);});}
 async function captureAt(t){if(video.readyState<2)await eventOnce(video,"loadeddata");if(Math.abs(video.currentTime-t)>.015){const seek=eventOnce(video,"seeked");video.currentTime=t;await seek;}const c=document.createElement("canvas");const scale=Math.min(1,1280/Math.max(video.videoWidth,video.videoHeight));c.width=Math.round(video.videoWidth*scale);c.height=Math.round(video.videoHeight*scale);c.getContext("2d").drawImage(video,0,0,c.width,c.height);return c;}
 const rental=/\b(?:for\s+(?:rent|lease)|to\s+let|available\s+for\s+(?:rent|lease))\b/i;
+function rentalHit(text,enhanced=false){
+ const exact=text.match(rental);
+ if(exact)return {label:exact[0],uncertain:false};
+ const words=text.toLowerCase().match(/[a-z]+/g)||[];
+ const property=new Set(["room","shop","office","space","house","warehouse","godown","building","property","flat"]);
+ for(let i=0;i+2<words.length;i++){
+   const [a,b,c]=words.slice(i,i+3);
+   if(property.has(a)&&["rent","lease"].includes(c)&&b.length===3&&([...b].filter((ch,j)=>ch!=="for"[j]).length===1||b.startsWith("f")))
+     return {label:"Possible FOR "+c.toUpperCase()+" (uncertain OCR)",uncertain:true};
+ }
+ const single=text.match(/\b(?:rent|lease)\b/i);
+ if(enhanced&&single)return {label:"Possible rental sign · "+single[0].toUpperCase()+" keyword (review)",uncertain:true};
+ return null;
+}
+function canvas(w,h){const c=document.createElement("canvas");c.width=w;c.height=h;return c;}
+function opening(mask,w,h,r){
+ function pass(src,erode){
+  const out=new Uint8Array(w*h), integral=new Uint32Array((w+1)*(h+1));
+  for(let y=0;y<h;y++){let sum=0;for(let x=0;x<w;x++){sum+=src[y*w+x];integral[(y+1)*(w+1)+x+1]=integral[y*(w+1)+x+1]+sum;}}
+  for(let y=r;y<h-r;y++)for(let x=r;x<w-r;x++){
+    const x0=x-r,y0=y-r,x1=x+r+1,y1=y+r+1;
+    const n=integral[y1*(w+1)+x1]-integral[y0*(w+1)+x1]-integral[y1*(w+1)+x0]+integral[y0*(w+1)+x0];
+    out[y*w+x]=erode?Number(n===(2*r+1)**2):Number(n>0);
+  }
+  return out;
+ }
+ return pass(pass(mask,true),false);
+}
+function signCrop(frame){
+ const ratio=Math.min(1,240/frame.width,240/frame.height);
+ const sw=Math.max(1,Math.round(frame.width*ratio)),sh=Math.max(1,Math.round(frame.height*ratio));
+ const small=canvas(sw,sh);const ctx=small.getContext("2d",{willReadFrequently:true});ctx.drawImage(frame,0,0,sw,sh);
+ const rgba=ctx.getImageData(0,0,sw,sh).data,mask=new Uint8Array(sw*sh);
+ for(let i=0;i<mask.length;i++){const j=i*4,max=Math.max(rgba[j],rgba[j+1],rgba[j+2]),min=Math.min(rgba[j],rgba[j+1],rgba[j+2]);mask[i]=Number(max>=140&&(max-min)*255<=max*55);}
+ const opened=opening(mask,sw,sh,Math.max(1,Math.floor(Math.min(sw,sh)*.0165)));
+ const queue=new Int32Array(sw*sh);let best=null;
+ for(let i=0;i<opened.length;i++){
+  if(!opened[i])continue;
+  let start=0,end=1,minx=sw,miny=sh,maxx=0,maxy=0;queue[0]=i;opened[i]=0;
+  while(start<end){const j=queue[start++],x=j%sw,y=Math.floor(j/sw);minx=Math.min(minx,x);maxx=Math.max(maxx,x);miny=Math.min(miny,y);maxy=Math.max(maxy,y);
+   for(const q of [x>0?j-1:-1,x<sw-1?j+1:-1,y>0?j-sw:-1,y<sh-1?j+sw:-1])if(q>=0&&opened[q]){opened[q]=0;queue[end++]=q;}
+  }
+  const bw=maxx-minx+1,bh=maxy-miny+1;
+  if(bw>=sw*.2&&bh>=sh*.08&&end>=.65*bw*bh&&end>=.025*sw*sh&&end<=.85*sw*sh&&(!best||end>best.area))best={x:minx,y:miny,bw,bh,area:end};
+ }
+ if(!best)return null;
+ // Inset the crop to remove the sign edges and surrounding scene.
+ const x=Math.round((best.x+best.bw*.08)*frame.width/sw), y=Math.round((best.y+best.bh*.12)*frame.height/sh);
+ const w=Math.max(1,Math.round(best.bw*.86*frame.width/sw)),h=Math.max(1,Math.round(best.bh*.76*frame.height/sh));
+ const crop=canvas(w,h);crop.getContext("2d").drawImage(frame,x,y,w,h,0,0,w,h);return {crop,area:best.area/(sw*sh)};
+}
+function boxBlur(src,w,h,r){
+ const tmp=new Float32Array(src.length),out=new Float32Array(src.length),n=2*r+1;
+ for(let y=0;y<h;y++){let sum=0;for(let k=-r;k<=r;k++)sum+=src[y*w+Math.max(0,Math.min(w-1,k))];for(let x=0;x<w;x++){tmp[y*w+x]=sum/n;sum+=src[y*w+Math.min(w-1,x+r+1)]-src[y*w+Math.max(0,x-r)];}}
+ for(let x=0;x<w;x++){let sum=0;for(let k=-r;k<=r;k++)sum+=tmp[Math.max(0,Math.min(h-1,k))*w+x];for(let y=0;y<h;y++){out[y*w+x]=sum/n;sum+=tmp[Math.min(h-1,y+r+1)*w+x]-tmp[Math.max(0,y-r)*w+x];}}
+ return out;
+}
+function enhancedLine(crop,upsideDown,threshold){
+ const h=Math.max(1,Math.floor(crop.height*.45)),scale=Math.min(3,1600/Math.max(crop.width,h));
+ const w=Math.round(crop.width*scale),height=Math.round(h*scale),work=canvas(w,height),ctx=work.getContext("2d",{willReadFrequently:true});
+ ctx.imageSmoothingQuality="high";
+ if(upsideDown){ctx.translate(w,height);ctx.rotate(Math.PI);ctx.drawImage(crop,0,crop.height-h,crop.width,h,0,0,w,height);}
+ else ctx.drawImage(crop,0,0,crop.width,h,0,0,w,height);
+ ctx.setTransform(1,0,0,1,0,0);
+ const id=ctx.getImageData(0,0,w,height),gray=new Float32Array(w*height);
+ for(let i=0;i<gray.length;i++){let j=i*4;gray[i]=.299*id.data[j]+.587*id.data[j+1]+.114*id.data[j+2];}
+ const blurred=boxBlur(boxBlur(boxBlur(gray,w,height,12),w,height,12),w,height,12);
+ for(let i=0;i<gray.length;i++){let j=i*4,v=blurred[i]-gray[i]>threshold?0:255;id.data[j]=id.data[j+1]=id.data[j+2]=v;id.data[j+3]=255;}
+ ctx.putImageData(id,0,0);const bordered=canvas(w+60,height+60),b=bordered.getContext("2d");b.fillStyle="white";b.fillRect(0,0,bordered.width,bordered.height);b.drawImage(work,30,30);return bordered;
+}
 el("analyse").onclick=async()=>{
   if(busy||!loaded)return;
   const lat=el("lat").value.trim(),lon=el("lon").value.trim(),label=el("location").value.trim();
   if((lat||lon)&&(!lat||!lon||!Number.isFinite(Number(lat))||!Number.isFinite(Number(lon))||Math.abs(Number(lat))>90||Math.abs(Number(lon))>180)){status("Enter valid latitude and longitude, or leave both blank.",true);return}
   if(!window.Tesseract){status("OCR engine could not load. Check internet access and reload.",true);return}
   busy=true;refresh();resetResults();el("progress").hidden=false;el("progress").value=0;video.pause();
-  let worker;const results=[];const count=Math.min(6,Math.max(1,Math.ceil(video.duration/3)));
+  let worker;const results=[],candidates=[];const count=Math.min(12,Math.max(1,Math.ceil(video.duration/.75)));const step=Math.max(.75,video.duration/count);
   try{
     status("Loading English OCR engine. The first run may take a minute…");
     worker=await Tesseract.createWorker("eng",1,{logger:m=>{if(m.status==="recognizing text")status("Reading frame "+(results.length+1)+" of "+count+"…");}});
+    await worker.setParameters({tessedit_pageseg_mode:Tesseract.PSM.AUTO});
     for(let i=0;i<count;i++){
-      const t=Math.min(Math.max(0,video.duration-.1),video.duration*i/count+.08);
-      const c=await captureAt(t);const {data}=await worker.recognize(c);
-      const text=data.text.trim();results.push({t,text,match:text.match(rental),image:c.toDataURL("image/jpeg",.8)});
-      el("progress").value=Math.round(100*(i+1)/count);
+      const t=Math.min(Math.max(0,video.duration-.06),Math.max(.08,i*step));
+      const c=await captureAt(t),candidate=signCrop(c);
+      if(candidate)candidates.push({t,frame:c,...candidate});
+      const {data}=await worker.recognize(c);
+      const text=data.text.trim();results.push({t,text,match:rentalHit(text),image:c.toDataURL("image/jpeg",.8)});
+      el("progress").value=Math.round(75*(i+1)/count);
     }
-    const hits=results.filter(x=>x.match);el("summary").textContent=hits.length+" of "+count+" sampled frames contain potential rental keywords"+(label?" · "+label:"")+".";
+    if(!results.some(x=>x.match&&!x.match.uncertain)){
+      status("Checking faint and upside-down signs with contrast enhancement…");
+      await worker.setParameters({tessedit_pageseg_mode:Tesseract.PSM.SINGLE_LINE,tessedit_char_whitelist:"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 "});
+      const top=candidates.sort((a,b)=>b.area-a.area).slice(0,4);
+      outer:for(const item of top){
+        for(const upsideDown of [true,false])for(const threshold of [4,2,3]){
+          const enhanced=enhancedLine(item.crop,upsideDown,threshold);
+          const {data}=await worker.recognize(enhanced);const text=data.text.trim(),match=rentalHit(text,true);
+          if(match){
+            const previous=results.find(x=>x.t===item.t);
+            if(!previous.match||previous.match.uncertain&&!match.uncertain){
+              previous.text+=(previous.text?"\n":"")+text;previous.match=match;previous.image=enhanced.toDataURL("image/png");
+            }
+            if(!match.uncertain||results.filter(x=>x.match).length>=2)break outer;
+          }
+        }
+      }
+    }
+    el("progress").value=100;
+    const hits=results.filter(x=>x.match);el("summary").textContent=hits.length+" of "+results.length+" sampled frames contain potential rental keywords"+(label?" · "+label:"")+".";
     if(lat&&lon){const a=document.createElement("a");a.href="https://www.openstreetmap.org/?mlat="+encodeURIComponent(lat)+"&mlon="+encodeURIComponent(lon)+"#map=17/"+encodeURIComponent(lat)+"/"+encodeURIComponent(lon);a.target="_blank";a.rel="noopener noreferrer";a.textContent="View recording location on OpenStreetMap ↗";el("map").append(a);}
-    for(const item of hits){const row=document.createElement("div");row.className="result";const tag=document.createElement("span");tag.className="tag";tag.textContent=item.t.toFixed(1)+"s · "+item.match[0];const img=document.createElement("img");img.src=item.image;img.alt="Sampled video frame with possible rental sign";const p=document.createElement("pre");p.textContent=item.text;row.append(tag,img,p);el("hits").append(row);}
-    if(!hits.length)el("hits").textContent="No rental keywords found. Try a closer, clearer recording.";
+    for(const item of hits){const row=document.createElement("div");row.className="result";const tag=document.createElement("span");tag.className="tag";tag.textContent=item.t.toFixed(1)+"s · "+item.match.label;const img=document.createElement("img");img.src=item.image;img.alt="Sampled video frame with possible rental sign";const p=document.createElement("pre");p.textContent=item.text;row.append(tag,img,p);el("hits").append(row);}
+    if(!hits.length)el("hits").textContent="No reliable rental keywords found. Try recording closer with dark writing, good lighting and the sign upright.";
     el("allText").textContent=results.map(x=>x.t.toFixed(1)+"s\n"+(x.text||"(no readable text)")).join("\n\n");
     el("results").hidden=false;status("Analysis complete.");el("results").scrollIntoView({behavior:"smooth",block:"start"});
   }catch(e){status("Could not analyse the video. "+(e.message||"Please try again."),true);}

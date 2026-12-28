@@ -5,6 +5,7 @@ import math
 import re
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 import cv2
@@ -110,6 +111,48 @@ def health():
 
 RENTAL_PHRASE = re.compile(r"\b(?:for\s+(?:rent|lease)|to\s+let|available\s+for\s+(?:rent|lease))\b", re.I)
 
+def rental_match(text,enhanced=False):
+    exact = RENTAL_PHRASE.search(text)
+    if exact:
+        return " ".join(exact.group(0).split()), False
+    # Conservative OCR correction: a recognised property word + an exact
+    # rental keyword, with a likely damaged three-letter "for" token.
+    tokens = re.findall(r"[A-Za-z]+", text.lower())
+    property_words = {"room","shop","office","space","house","warehouse","godown","building","property","flat"}
+    for a,b,c in zip(tokens,tokens[1:],tokens[2:]):
+        if a in property_words and c in {"rent","lease"} and len(b)==3 and (sum(x!=y for x,y in zip(b,"for"))==1 or b.startswith("f")):
+            return f"Possible FOR {c.upper()} (uncertain OCR)", True
+    single=re.search(r"\b(?:rent|lease)\b",text,re.I)
+    if enhanced and single:
+        return f"Possible rental sign · {single.group(0).upper()} keyword (review)",True
+    return None, False
+
+def paper_region(frame):
+    h,w=frame.shape[:2]
+    hsv=cv2.cvtColor(frame,cv2.COLOR_BGR2HSV)
+    mask=cv2.inRange(hsv,(0,0,140),(179,55,255))
+    k=max(5,int(min(w,h)*.033))|1
+    mask=cv2.morphologyEx(mask,cv2.MORPH_OPEN,np.ones((k,k),np.uint8))
+    _,_,stats,_=cv2.connectedComponentsWithStats(mask)
+    for x,y,bw,bh,a in sorted(stats[1:],key=lambda v:v[4],reverse=True)[:3]:
+        if bw>=w*.2 and bh>=h*.08 and a>=.65*bw*bh and .025*w*h<=a<=.85*w*h:
+            crop=frame[y+int(bh*.12):y+bh-int(bh*.12),x+int(bw*.08):x+bw-int(bw*.06)]
+            if crop.size:
+                return crop, a/(w*h)
+    return None,0
+
+def enhance_line(crop, upside_down, threshold=4):
+    gray=cv2.cvtColor(crop,cv2.COLOR_BGR2GRAY)
+    if upside_down:
+        gray=cv2.rotate(gray,cv2.ROTATE_180)
+    gray=gray[:max(1,int(gray.shape[0]*.45)),:]
+    scale=min(3,1600/max(gray.shape))
+    gray=cv2.resize(gray,None,fx=scale,fy=scale,interpolation=cv2.INTER_CUBIC)
+    bg=cv2.GaussianBlur(gray,(0,0),12)
+    high=cv2.subtract(bg,gray)
+    bw=255-np.where(high>threshold,255,0).astype(np.uint8)
+    return cv2.copyMakeBorder(bw,30,30,30,30,cv2.BORDER_CONSTANT,value=255)
+
 def extract_video(path):
     capture = cv2.VideoCapture(str(path))
     try:
@@ -123,31 +166,67 @@ def extract_video(path):
             raise ValueError("Unable to read video metadata.")
         if frames/fps > 30.1 or width*height > 3840*2160 or fps > 120:
             raise ValueError("Use a video up to 30 seconds, 4K resolution and 120 FPS.")
-        count = min(6, max(1, math.ceil(frames/fps/3)))
-        indices = sorted(set(min(int(frames)-1, int(frames*i/count)) for i in range(count)))
-        snippets = []
-        matches = []
-        analysed = 0
+        duration=frames/fps
+        count=min(12,max(1,math.ceil(duration/.75)))
+        step=max(.75,duration/count)
+        indices=sorted(set(min(int(frames)-1,round(i*step*fps)) for i in range(count)))
+        snippets=[]
+        analysed=0
+        matches=[]
+        candidates=[]
+        deadline=time.monotonic()+70
+        def save_text(snippet,index,enhanced=False):
+            if not snippet:
+                return
+            if snippet not in snippets:
+                snippets.append(snippet)
+            keyword,uncertain=rental_match(snippet,enhanced)
+            if keyword and (not any(m["seconds"]==index/fps for m in matches) or not uncertain and any(m["seconds"]==index/fps and m["uncertain"] for m in matches)):
+                matches[:]=[m for m in matches if m["seconds"]!=index/fps]
+                matches.append(dict(seconds=index/fps,keyword=keyword,text=snippet,uncertain=uncertain))
         for index in indices:
+            if time.monotonic()>=deadline:
+                break
             capture.set(cv2.CAP_PROP_POS_FRAMES,index)
-            ok, frame = capture.read()
+            ok,frame=capture.read()
             if not ok:
                 continue
-            h,w = frame.shape[:2]
-            scale = min(1.0, 1280/max(h,w))
-            if scale < 1:
-                frame = cv2.resize(frame,(max(1,int(w*scale)),max(1,int(h*scale))),interpolation=cv2.INTER_AREA)
-            gray = cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY)
+            h,w=frame.shape[:2]
+            scale=min(1.0,1280/max(h,w))
+            if scale<1:
+                frame=cv2.resize(frame,(max(1,int(w*scale)),max(1,int(h*scale))),interpolation=cv2.INTER_AREA)
+            crop,area=paper_region(frame)
+            if crop is not None:
+                candidates.append((area,index,crop))
+            gray=cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY)
             try:
-                snippet = pytesseract.image_to_string(gray, timeout=4).strip()[:4000]
+                snippet=pytesseract.image_to_string(gray,config="--psm 3",timeout=6).strip()[:4000]
+                save_text(snippet,index)
             except RuntimeError:
-                continue
-            analysed += 1
-            if snippet and snippet not in snippets:
-                snippets.append(snippet)
-                match = RENTAL_PHRASE.search(snippet)
-                if match:
-                    matches.append(dict(seconds=index/fps, keyword=" ".join(match.group(0).split()), text=snippet))
+                pass
+            analysed+=1
+        # Try the largest sign regions at both orientations, with local
+        # background removal for faint handwriting and a single-line OCR pass.
+        # Keep this bounded for the public free-hosting instance.
+        if not any(not x["uncertain"] for x in matches):
+            for area,index,crop in sorted(candidates,key=lambda item:item[0],reverse=True)[:4]:
+                if time.monotonic()>=deadline:
+                    break
+                for upside_down in (True,False):
+                    for threshold in (4,2,3):
+                        if time.monotonic()>=deadline:
+                            break
+                        try:
+                            snippet=pytesseract.image_to_string(enhance_line(crop,upside_down,threshold),config="--psm 7 -c tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\\ ",timeout=5).strip()[:4000]
+                            save_text(snippet,index,True)
+                            if any(not x["uncertain"] for x in matches):
+                                break
+                        except RuntimeError:
+                            pass
+                    if any(not x["uncertain"] for x in matches):
+                        break
+                if any(not x["uncertain"] for x in matches):
+                    break
         if not analysed:
             raise ValueError("No frames could be analysed. Try a shorter MP4.")
         return "\n\n--- sampled frame ---\n\n".join(snippets), analysed, matches
