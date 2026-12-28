@@ -8,6 +8,8 @@ These mobile-friendly web adaptations help users identify potential commercial r
 
 **[Try the live GitHub Pages demo](https://kanishkageetha.github.io/detection-of-available-commercial-spaces/)**
 
+**[Try the live Python/OpenCV version on Render](https://commercial-space-finder.onrender.com/)** (free hosting may take a minute to wake up).
+
 The GitHub Pages edition (`index.html`) runs real OCR in the browser using Tesseract.js. Try the fictional sample video or upload a short recording. No video is submitted to a backend. The Python/OpenCV implementation (`public_demo.py`) provides a separate server-side demo for local or Render hosting.
 
 ## Features
@@ -15,7 +17,7 @@ The GitHub Pages edition (`index.html`) runs real OCR in the browser using Tesse
 - Record a short video on a phone or upload an existing recording.
 - Add a location label and optional GPS coordinates with explicit browser permission.
 - Sample video frames and extract text using Tesseract OCR (Python/OpenCV server edition; canvas/Tesseract.js browser edition).
-- Highlight rental phrases (such as "For Rent" and "To Let") with sample timestamps. A denser frame scan and rotated, high-contrast light-sign crop can help with faint or upside-down writing. When only RENT/LEASE or a damaged phrase is recognised in an enhanced crop, it is labelled as a possible match requiring review, not a confirmed full phrase.
+- Highlight rental phrases (such as "For Rent" and "To Let") with sample timestamps. A denser frame scan and rotated, high-contrast light-sign crop can help with faint or rotated writing (0°, 90°, 180° and 270°). When only RENT/LEASE or a damaged phrase is recognised in an enhanced crop, it is labelled as a possible match requiring review, not a confirmed full phrase.
 - Open the recording location on OpenStreetMap when coordinates are supplied.
 - Try a fictional rental-sign video without uploading personal data.
 - Process media temporarily, with no shared database in the public demo.

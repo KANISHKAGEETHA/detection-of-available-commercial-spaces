@@ -78,8 +78,10 @@ function rentalHit(text,enhanced=false){
  const property=new Set(["room","shop","office","space","house","warehouse","godown","building","property","flat"]);
  for(let i=0;i+2<words.length;i++){
    const [a,b,c]=words.slice(i,i+3);
-   if(property.has(a)&&["rent","lease"].includes(c)&&b.length===3&&([...b].filter((ch,j)=>ch!=="for"[j]).length===1||b.startsWith("f")))
-     return {label:"Possible FOR "+c.toUpperCase()+" (uncertain OCR)",uncertain:true};
+   if(property.has(a)&&b.length===3&&([...b].filter((ch,j)=>ch!=="for"[j]).length<=1||(b.startsWith("f")&&["rent","lease"].includes(c)))){
+     for(const target of ["rent","lease"])if(c.length===target.length&&[...c].filter((ch,j)=>ch!==target[j]).length<=1)
+       return {label:"Possible FOR "+target.toUpperCase()+" (uncertain OCR)",uncertain:true};
+   }
  }
  const single=text.match(/\b(?:rent|lease)\b/i);
  if(enhanced&&single)return {label:"Possible rental sign · "+single[0].toUpperCase()+" keyword (review)",uncertain:true};
@@ -120,7 +122,11 @@ function signCrop(frame){
  // Inset the crop to remove the sign edges and surrounding scene.
  const x=Math.round((best.x+best.bw*.08)*frame.width/sw), y=Math.round((best.y+best.bh*.12)*frame.height/sh);
  const w=Math.max(1,Math.round(best.bw*.86*frame.width/sw)),h=Math.max(1,Math.round(best.bh*.76*frame.height/sh));
- const crop=canvas(w,h);crop.getContext("2d").drawImage(frame,x,y,w,h,0,0,w,h);return {crop,area:best.area/(sw*sh)};
+ const crop=canvas(w,h);crop.getContext("2d").drawImage(frame,x,y,w,h,0,0,w,h);
+ const wx=Math.round((best.x+best.bw*.06)*frame.width/sw),wy=Math.round((best.y+best.bh*.04)*frame.height/sh);
+ const ww=Math.max(1,Math.round(best.bw*.88*frame.width/sw)),wh=Math.max(1,Math.round(best.bh*.95*frame.height/sh));
+ const wide=canvas(ww,wh);wide.getContext("2d").drawImage(frame,wx,wy,ww,wh,0,0,ww,wh);
+ return {crop,wide,area:best.area/(sw*sh)};
 }
 function boxBlur(src,w,h,r){
  const tmp=new Float32Array(src.length),out=new Float32Array(src.length),n=2*r+1;
@@ -128,13 +134,14 @@ function boxBlur(src,w,h,r){
  for(let x=0;x<w;x++){let sum=0;for(let k=-r;k<=r;k++)sum+=tmp[Math.max(0,Math.min(h-1,k))*w+x];for(let y=0;y<h;y++){out[y*w+x]=sum/n;sum+=tmp[Math.min(h-1,y+r+1)*w+x]-tmp[Math.max(0,y-r)*w+x];}}
  return out;
 }
-function enhancedLine(crop,upsideDown,threshold){
- const h=Math.max(1,Math.floor(crop.height*.45)),scale=Math.min(3,1600/Math.max(crop.width,h));
- const w=Math.round(crop.width*scale),height=Math.round(h*scale),work=canvas(w,height),ctx=work.getContext("2d",{willReadFrequently:true});
- ctx.imageSmoothingQuality="high";
- if(upsideDown){ctx.translate(w,height);ctx.rotate(Math.PI);ctx.drawImage(crop,0,crop.height-h,crop.width,h,0,0,w,height);}
- else ctx.drawImage(crop,0,0,crop.width,h,0,0,w,height);
- ctx.setTransform(1,0,0,1,0,0);
+function enhancedLine(crop,rotation,threshold){
+ const sideways=rotation===90||rotation===270;
+ const oriented=canvas(sideways?crop.height:crop.width,sideways?crop.width:crop.height);
+ const orient=oriented.getContext("2d");
+ orient.translate(oriented.width/2,oriented.height/2);orient.rotate(rotation*Math.PI/180);orient.drawImage(crop,-crop.width/2,-crop.height/2);
+ const h=Math.max(1,Math.floor(oriented.height*.45)),scale=Math.min(3,1600/Math.max(oriented.width,h));
+ const w=Math.round(oriented.width*scale),height=Math.round(h*scale),work=canvas(w,height),ctx=work.getContext("2d",{willReadFrequently:true});
+ ctx.imageSmoothingQuality="high";ctx.drawImage(oriented,0,0,oriented.width,h,0,0,w,height);
  const id=ctx.getImageData(0,0,w,height),gray=new Float32Array(w*height);
  for(let i=0;i<gray.length;i++){let j=i*4;gray[i]=.299*id.data[j]+.587*id.data[j+1]+.114*id.data[j+2];}
  const blurred=boxBlur(boxBlur(boxBlur(gray,w,height,12),w,height,12),w,height,12);
@@ -150,7 +157,7 @@ el("analyse").onclick=async()=>{
   let worker;const results=[],candidates=[];const count=Math.min(12,Math.max(1,Math.ceil(video.duration/.75)));const step=Math.max(.75,video.duration/count);
   try{
     status("Loading English OCR engine. The first run may take a minute…");
-    worker=await Tesseract.createWorker("eng",1,{logger:m=>{if(m.status==="recognizing text")status("Reading frame "+(results.length+1)+" of "+count+"…");}});
+    worker=await Tesseract.createWorker("eng",1,{logger:m=>{if(m.status==="recognizing text"&&results.length<count)status("Reading frame "+(results.length+1)+" of "+count+"…");}});
     await worker.setParameters({tessedit_pageseg_mode:Tesseract.PSM.AUTO});
     for(let i=0;i<count;i++){
       const t=Math.min(Math.max(0,video.duration-.06),Math.max(.08,i*step));
@@ -161,12 +168,12 @@ el("analyse").onclick=async()=>{
       el("progress").value=Math.round(75*(i+1)/count);
     }
     if(!results.some(x=>x.match&&!x.match.uncertain)){
-      status("Checking faint and upside-down signs with contrast enhancement…");
+      status("Checking faint or rotated signs with contrast enhancement…");
       await worker.setParameters({tessedit_pageseg_mode:Tesseract.PSM.SINGLE_LINE,tessedit_char_whitelist:"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 "});
       const top=candidates.sort((a,b)=>b.area-a.area).slice(0,4);
-      outer:for(const item of top){
-        for(const upsideDown of [true,false])for(const threshold of [4,2,3]){
-          const enhanced=enhancedLine(item.crop,upsideDown,threshold);
+      outer:for(const rotation of (video.videoWidth>video.videoHeight?[270,90,180,0]:[180,0,270,90])){
+        for(const item of top)for(const threshold of [4,2,3]){
+          const enhanced=enhancedLine(rotation===90||rotation===270?item.wide:item.crop,rotation,threshold);
           const {data}=await worker.recognize(enhanced);const text=data.text.trim(),match=rentalHit(text,true);
           if(match){
             const previous=results.find(x=>x.t===item.t);

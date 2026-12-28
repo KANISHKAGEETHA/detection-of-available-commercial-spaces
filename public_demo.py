@@ -120,8 +120,10 @@ def rental_match(text,enhanced=False):
     tokens = re.findall(r"[A-Za-z]+", text.lower())
     property_words = {"room","shop","office","space","house","warehouse","godown","building","property","flat"}
     for a,b,c in zip(tokens,tokens[1:],tokens[2:]):
-        if a in property_words and c in {"rent","lease"} and len(b)==3 and (sum(x!=y for x,y in zip(b,"for"))==1 or b.startswith("f")):
-            return f"Possible FOR {c.upper()} (uncertain OCR)", True
+        if a in property_words and len(b)==3 and (sum(x!=y for x,y in zip(b,"for"))<=1 or b.startswith("f") and c in {"rent","lease"}):
+            for target in ("rent","lease"):
+                if len(c)==len(target) and sum(x!=y for x,y in zip(c,target))<=1:
+                    return f"Possible FOR {target.upper()} (uncertain OCR)", True
     single=re.search(r"\b(?:rent|lease)\b",text,re.I)
     if enhanced and single:
         return f"Possible rental sign · {single.group(0).upper()} keyword (review)",True
@@ -138,13 +140,15 @@ def paper_region(frame):
         if bw>=w*.2 and bh>=h*.08 and a>=.65*bw*bh and .025*w*h<=a<=.85*w*h:
             crop=frame[y+int(bh*.12):y+bh-int(bh*.12),x+int(bw*.08):x+bw-int(bw*.06)]
             if crop.size:
-                return crop, a/(w*h)
-    return None,0
+                wide=frame[y+int(bh*.04):y+bh-int(bh*.01),x+int(bw*.06):x+bw-int(bw*.06)]
+                return crop, a/(w*h), wide
+    return None,0,None
 
-def enhance_line(crop, upside_down, threshold=4):
+def enhance_line(crop, rotation, threshold=4):
     gray=cv2.cvtColor(crop,cv2.COLOR_BGR2GRAY)
-    if upside_down:
-        gray=cv2.rotate(gray,cv2.ROTATE_180)
+    if rotation:
+        code={180:cv2.ROTATE_180,90:cv2.ROTATE_90_CLOCKWISE,270:cv2.ROTATE_90_COUNTERCLOCKWISE}[rotation]
+        gray=cv2.rotate(gray,code)
     gray=gray[:max(1,int(gray.shape[0]*.45)),:]
     scale=min(3,1600/max(gray.shape))
     gray=cv2.resize(gray,None,fx=scale,fy=scale,interpolation=cv2.INTER_CUBIC)
@@ -195,9 +199,9 @@ def extract_video(path):
             scale=min(1.0,1280/max(h,w))
             if scale<1:
                 frame=cv2.resize(frame,(max(1,int(w*scale)),max(1,int(h*scale))),interpolation=cv2.INTER_AREA)
-            crop,area=paper_region(frame)
+            crop,area,wide=paper_region(frame)
             if crop is not None:
-                candidates.append((area,index,crop))
+                candidates.append((area,index,crop,wide))
             gray=cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY)
             try:
                 snippet=pytesseract.image_to_string(gray,config="--psm 3",timeout=6).strip()[:4000]
@@ -205,28 +209,27 @@ def extract_video(path):
             except RuntimeError:
                 pass
             analysed+=1
-        # Try the largest sign regions at both orientations, with local
+        # Try the largest sign regions at all four orientations, with local
         # background removal for faint handwriting and a single-line OCR pass.
         # Keep this bounded for the public free-hosting instance.
         if not any(not x["uncertain"] for x in matches):
-            for area,index,crop in sorted(candidates,key=lambda item:item[0],reverse=True)[:4]:
-                if time.monotonic()>=deadline:
+            top=sorted(candidates,key=lambda item:item[0],reverse=True)[:4]
+            for rotation in ((270,90,180,0) if width>height else (180,0,270,90)):
+                if time.monotonic()>=deadline or any(not x["uncertain"] for x in matches) or len(matches)>=2:
                     break
-                for upside_down in (True,False):
+                for area,index,crop,wide in top:
+                    if time.monotonic()>=deadline or any(not x["uncertain"] for x in matches) or len(matches)>=2:
+                        break
                     for threshold in (4,2,3):
                         if time.monotonic()>=deadline:
                             break
                         try:
-                            snippet=pytesseract.image_to_string(enhance_line(crop,upside_down,threshold),config="--psm 7 -c tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\\ ",timeout=5).strip()[:4000]
+                            snippet=pytesseract.image_to_string(enhance_line(wide if rotation in (90,270) else crop,rotation,threshold),config="--psm 7 -c tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\\ ",timeout=5).strip()[:4000]
                             save_text(snippet,index,True)
-                            if any(not x["uncertain"] for x in matches):
+                            if any(not x["uncertain"] for x in matches) or len(matches)>=2:
                                 break
                         except RuntimeError:
                             pass
-                    if any(not x["uncertain"] for x in matches):
-                        break
-                if any(not x["uncertain"] for x in matches):
-                    break
         if not analysed:
             raise ValueError("No frames could be analysed. Try a shorter MP4.")
         return "\n\n--- sampled frame ---\n\n".join(snippets), analysed, matches
